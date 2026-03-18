@@ -1,0 +1,735 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>LLM Twin — System Architecture</title>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@300;400;500;600;700&family=Space+Grotesk:wght@300;400;500;600;700&family=DM+Sans:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #0a0b0f;
+    --surface: #12131a;
+    --surface-2: #1a1b25;
+    --border: #2a2b3a;
+    --text: #e8e9f0;
+    --text-muted: #8b8d9f;
+    --accent-blue: #4a9eff;
+    --accent-cyan: #00d4aa;
+    --accent-purple: #a78bfa;
+    --accent-orange: #ff8c42;
+    --accent-pink: #f472b6;
+    --accent-yellow: #fbbf24;
+    --accent-red: #ef4444;
+    --accent-green: #34d399;
+    --glow-blue: rgba(74, 158, 255, 0.15);
+    --glow-cyan: rgba(0, 212, 170, 0.15);
+    --glow-purple: rgba(167, 139, 250, 0.15);
+  }
+
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: 'DM Sans', sans-serif;
+    min-height: 100vh;
+    overflow-x: hidden;
+  }
+
+  .noise {
+    position: fixed;
+    inset: 0;
+    opacity: 0.03;
+    pointer-events: none;
+    background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='noise'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23noise)'/%3E%3C/svg%3E");
+    z-index: 9999;
+  }
+
+  header {
+    padding: 48px 48px 24px;
+    position: relative;
+  }
+
+  header::after {
+    content: '';
+    position: absolute;
+    bottom: 0;
+    left: 48px;
+    right: 48px;
+    height: 1px;
+    background: linear-gradient(90deg, transparent, var(--border), transparent);
+  }
+
+  .header-top {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    margin-bottom: 8px;
+  }
+
+  .header-badge {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 10px;
+    letter-spacing: 2px;
+    text-transform: uppercase;
+    color: var(--accent-cyan);
+    background: rgba(0, 212, 170, 0.1);
+    border: 1px solid rgba(0, 212, 170, 0.2);
+    padding: 4px 12px;
+    border-radius: 4px;
+  }
+
+  h1 {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 28px;
+    font-weight: 700;
+    letter-spacing: -0.5px;
+    background: linear-gradient(135deg, var(--text) 0%, var(--text-muted) 100%);
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+  }
+
+  .subtitle {
+    font-size: 14px;
+    color: var(--text-muted);
+    margin-top: 6px;
+    font-weight: 300;
+  }
+
+  .legend {
+    display: flex;
+    gap: 20px;
+    padding: 16px 48px;
+    flex-wrap: wrap;
+  }
+
+  .legend-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 11px;
+    font-family: 'JetBrains Mono', monospace;
+    color: var(--text-muted);
+  }
+
+  .legend-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 2px;
+  }
+
+  .pipeline-container {
+    padding: 24px 48px 64px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  /* Phase Row */
+  .phase-row {
+    display: grid;
+    grid-template-columns: 200px 1fr;
+    gap: 0;
+    min-height: 120px;
+    position: relative;
+    opacity: 0;
+    transform: translateY(12px);
+    animation: fadeIn 0.5s ease forwards;
+  }
+
+  .phase-row:nth-child(1) { animation-delay: 0.05s; }
+  .phase-row:nth-child(2) { animation-delay: 0.1s; }
+  .phase-row:nth-child(3) { animation-delay: 0.15s; }
+  .phase-row:nth-child(4) { animation-delay: 0.2s; }
+  .phase-row:nth-child(5) { animation-delay: 0.25s; }
+  .phase-row:nth-child(6) { animation-delay: 0.3s; }
+  .phase-row:nth-child(7) { animation-delay: 0.35s; }
+  .phase-row:nth-child(8) { animation-delay: 0.4s; }
+  .phase-row:nth-child(9) { animation-delay: 0.45s; }
+  .phase-row:nth-child(10) { animation-delay: 0.5s; }
+
+  @keyframes fadeIn {
+    to { opacity: 1; transform: translateY(0); }
+  }
+
+  /* Phase Label */
+  .phase-label {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    padding: 16px 24px 16px 0;
+    border-right: 2px solid var(--border);
+    position: relative;
+  }
+
+  .phase-row:hover .phase-label {
+    border-right-color: var(--accent-cyan);
+  }
+
+  .phase-number {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 10px;
+    letter-spacing: 2px;
+    color: var(--text-muted);
+    margin-bottom: 4px;
+  }
+
+  .phase-name {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text);
+    line-height: 1.3;
+  }
+
+  /* Phase Content */
+  .phase-content {
+    display: flex;
+    align-items: center;
+    padding: 16px 0 16px 24px;
+    gap: 8px;
+    flex-wrap: wrap;
+    position: relative;
+  }
+
+  /* Nodes */
+  .node {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 16px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    cursor: default;
+    transition: all 0.25s ease;
+    position: relative;
+    font-size: 12px;
+  }
+
+  .node:hover {
+    transform: translateY(-2px);
+    border-color: var(--accent-blue);
+    box-shadow: 0 4px 20px rgba(74, 158, 255, 0.1);
+  }
+
+  .node-icon {
+    font-size: 14px;
+    flex-shrink: 0;
+  }
+
+  .node-text {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 11px;
+    font-weight: 500;
+    white-space: nowrap;
+  }
+
+  .node-tag {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 9px;
+    padding: 2px 6px;
+    border-radius: 3px;
+    letter-spacing: 0.5px;
+    flex-shrink: 0;
+  }
+
+  /* Node categories */
+  .node--source {
+    border-color: rgba(74, 158, 255, 0.3);
+    background: linear-gradient(135deg, rgba(74, 158, 255, 0.08), transparent);
+  }
+  .node--source:hover { border-color: var(--accent-blue); box-shadow: 0 4px 20px var(--glow-blue); }
+  .node--source .node-tag { background: rgba(74, 158, 255, 0.15); color: var(--accent-blue); }
+
+  .node--process {
+    border-color: rgba(167, 139, 250, 0.3);
+    background: linear-gradient(135deg, rgba(167, 139, 250, 0.08), transparent);
+  }
+  .node--process:hover { border-color: var(--accent-purple); box-shadow: 0 4px 20px var(--glow-purple); }
+  .node--process .node-tag { background: rgba(167, 139, 250, 0.15); color: var(--accent-purple); }
+
+  .node--storage {
+    border-color: rgba(0, 212, 170, 0.3);
+    background: linear-gradient(135deg, rgba(0, 212, 170, 0.08), transparent);
+  }
+  .node--storage:hover { border-color: var(--accent-cyan); box-shadow: 0 4px 20px var(--glow-cyan); }
+  .node--storage .node-tag { background: rgba(0, 212, 170, 0.15); color: var(--accent-cyan); }
+
+  .node--infra {
+    border-color: rgba(255, 140, 66, 0.3);
+    background: linear-gradient(135deg, rgba(255, 140, 66, 0.08), transparent);
+  }
+  .node--infra:hover { border-color: var(--accent-orange); box-shadow: 0 4px 20px rgba(255, 140, 66, 0.15); }
+  .node--infra .node-tag { background: rgba(255, 140, 66, 0.15); color: var(--accent-orange); }
+
+  .node--model {
+    border-color: rgba(244, 114, 182, 0.3);
+    background: linear-gradient(135deg, rgba(244, 114, 182, 0.08), transparent);
+  }
+  .node--model:hover { border-color: var(--accent-pink); box-shadow: 0 4px 20px rgba(244, 114, 182, 0.15); }
+  .node--model .node-tag { background: rgba(244, 114, 182, 0.15); color: var(--accent-pink); }
+
+  .node--monitor {
+    border-color: rgba(251, 191, 36, 0.3);
+    background: linear-gradient(135deg, rgba(251, 191, 36, 0.08), transparent);
+  }
+  .node--monitor:hover { border-color: var(--accent-yellow); box-shadow: 0 4px 20px rgba(251, 191, 36, 0.15); }
+  .node--monitor .node-tag { background: rgba(251, 191, 36, 0.15); color: var(--accent-yellow); }
+
+  /* Arrows */
+  .arrow {
+    display: flex;
+    align-items: center;
+    color: var(--text-muted);
+    font-size: 16px;
+    opacity: 0.5;
+    flex-shrink: 0;
+    font-family: 'JetBrains Mono', monospace;
+  }
+
+  .arrow--down {
+    writing-mode: vertical-lr;
+    font-size: 12px;
+  }
+
+  /* Connector line between phases */
+  .phase-connector {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding-left: 224px;
+    height: 20px;
+    color: var(--text-muted);
+    opacity: 0.3;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 14px;
+  }
+
+  /* Tooltip */
+  .node[data-tooltip]:hover::after {
+    content: attr(data-tooltip);
+    position: absolute;
+    bottom: calc(100% + 8px);
+    left: 50%;
+    transform: translateX(-50%);
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    color: var(--text);
+    font-family: 'DM Sans', sans-serif;
+    font-size: 11px;
+    padding: 8px 12px;
+    border-radius: 6px;
+    white-space: nowrap;
+    z-index: 100;
+    pointer-events: none;
+    box-shadow: 0 8px 24px rgba(0,0,0,0.4);
+  }
+
+  /* Feedback loop indicator */
+  .feedback-loop {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-left: auto;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 10px;
+    color: var(--accent-yellow);
+    opacity: 0.7;
+    padding: 4px 12px;
+    border: 1px dashed rgba(251, 191, 36, 0.3);
+    border-radius: 4px;
+  }
+
+  /* Responsive */
+  @media (max-width: 900px) {
+    header { padding: 24px 20px 16px; }
+    header::after { left: 20px; right: 20px; }
+    .legend { padding: 12px 20px; }
+    .pipeline-container { padding: 16px 20px 48px; }
+    .phase-row { grid-template-columns: 140px 1fr; }
+    .phase-connector { padding-left: 164px; }
+    h1 { font-size: 20px; }
+    .node { padding: 8px 12px; }
+    .node-text { font-size: 10px; }
+  }
+
+  @media (max-width: 600px) {
+    .phase-row { grid-template-columns: 1fr; }
+    .phase-label { border-right: none; border-bottom: 1px solid var(--border); padding: 12px 0; }
+    .phase-content { padding: 12px 0; }
+    .phase-connector { padding-left: 0; }
+  }
+</style>
+</head>
+<body>
+<div class="noise"></div>
+
+<header>
+  <div class="header-top">
+    <div class="header-badge">Architecture v2.0</div>
+  </div>
+  <h1>LLM Twin — End-to-End Pipeline</h1>
+  <p class="subtitle">Data collection → Fine-tuning → Inference → Monitoring — a continuous feedback loop</p>
+</header>
+
+<div class="legend">
+  <div class="legend-item"><div class="legend-dot" style="background: var(--accent-blue);"></div>Data Source</div>
+  <div class="legend-item"><div class="legend-dot" style="background: var(--accent-purple);"></div>Processing</div>
+  <div class="legend-item"><div class="legend-dot" style="background: var(--accent-cyan);"></div>Storage</div>
+  <div class="legend-item"><div class="legend-dot" style="background: var(--accent-orange);"></div>Infrastructure</div>
+  <div class="legend-item"><div class="legend-dot" style="background: var(--accent-pink);"></div>Model</div>
+  <div class="legend-item"><div class="legend-dot" style="background: var(--accent-yellow);"></div>Monitoring</div>
+</div>
+
+<div class="pipeline-container">
+
+  <!-- Phase 1: Data Collection -->
+  <div class="phase-row">
+    <div class="phase-label">
+      <div class="phase-number">PHASE 01</div>
+      <div class="phase-name">Data Collection</div>
+    </div>
+    <div class="phase-content">
+      <div class="node node--source" data-tooltip="Crawl articles & blog posts">
+        <span class="node-icon">📝</span>
+        <span class="node-text">Medium</span>
+      </div>
+      <div class="node node--source" data-tooltip="Newsletter & long-form content">
+        <span class="node-icon">📬</span>
+        <span class="node-text">Substack</span>
+      </div>
+      <div class="node node--source" data-tooltip="Professional posts & profiles">
+        <span class="node-icon">💼</span>
+        <span class="node-text">LinkedIn</span>
+      </div>
+      <div class="node node--source" data-tooltip="Repositories, READMEs, code">
+        <span class="node-icon">🐙</span>
+        <span class="node-text">GitHub</span>
+      </div>
+      <div class="arrow">→</div>
+      <div class="node node--process" data-tooltip="Extract, Transform, Load per source">
+        <span class="node-icon">⚙️</span>
+        <span class="node-text">ETL Pipeline</span>
+        <span class="node-tag">PROCESS</span>
+      </div>
+      <div class="arrow">→</div>
+      <div class="node node--storage" data-tooltip="Document store for raw + processed data">
+        <span class="node-icon">🗄️</span>
+        <span class="node-text">MongoDB</span>
+        <span class="node-tag">NOSQL</span>
+      </div>
+      <div class="arrow">→</div>
+      <div class="node node--infra" data-tooltip="Change Data Capture → AWS SQS/SNS">
+        <span class="node-icon">📡</span>
+        <span class="node-text">CDC → AWS Queue</span>
+        <span class="node-tag">STREAM</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="phase-connector">↓</div>
+
+  <!-- Phase 2: Streaming Ingestion -->
+  <div class="phase-row">
+    <div class="phase-label">
+      <div class="phase-number">PHASE 02</div>
+      <div class="phase-name">Streaming Ingestion</div>
+    </div>
+    <div class="phase-content">
+      <div class="node node--infra" data-tooltip="Message queue for async processing">
+        <span class="node-icon">📨</span>
+        <span class="node-text">AWS Queue</span>
+        <span class="node-tag">QUEUE</span>
+      </div>
+      <div class="arrow">→</div>
+      <div class="node node--process" data-tooltip="Real-time stream processing + embeddings">
+        <span class="node-icon">🌊</span>
+        <span class="node-text">Bytewax / Superlinked</span>
+        <span class="node-tag">INGEST</span>
+      </div>
+      <div class="arrow">→</div>
+      <div class="node node--process" data-tooltip="Articles · Posts · Code classification">
+        <span class="node-icon">🏷️</span>
+        <span class="node-text">Classifier</span>
+        <span class="node-tag">NLP</span>
+      </div>
+      <div class="arrow">→</div>
+      <div class="node node--storage" data-tooltip="Vector embeddings + metadata storage">
+        <span class="node-icon">🔮</span>
+        <span class="node-text">Qdrant</span>
+        <span class="node-tag">VECTOR DB</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="phase-connector">↓</div>
+
+  <!-- Phase 3: Retrieval Preparation -->
+  <div class="phase-row">
+    <div class="phase-label">
+      <div class="phase-number">PHASE 03</div>
+      <div class="phase-name">Retrieval Preparation</div>
+    </div>
+    <div class="phase-content">
+      <div class="node node--storage" data-tooltip="Semantic search over stored vectors">
+        <span class="node-icon">🔮</span>
+        <span class="node-text">Qdrant</span>
+        <span class="node-tag">VECTOR DB</span>
+      </div>
+      <div class="arrow">→</div>
+      <div class="node node--infra" data-tooltip="Managed retrieval service layer">
+        <span class="node-icon">🔍</span>
+        <span class="node-text">Qwak Retrieval Client</span>
+        <span class="node-tag">API</span>
+      </div>
+      <div class="arrow">→</div>
+      <div class="node node--process" data-tooltip="Construct prompts from retrieved data">
+        <span class="node-icon">📐</span>
+        <span class="node-text">Data → Prompt Layer</span>
+        <span class="node-tag">TRANSFORM</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="phase-connector">↓</div>
+
+  <!-- Phase 4: Metadata Enrichment -->
+  <div class="phase-row">
+    <div class="phase-label">
+      <div class="phase-number">PHASE 04</div>
+      <div class="phase-name">Metadata Enrichment</div>
+    </div>
+    <div class="phase-content">
+      <div class="node node--process" data-tooltip="Structured metadata injection">
+        <span class="node-icon">🧬</span>
+        <span class="node-text">Metadata Enricher</span>
+        <span class="node-tag">ENRICH</span>
+      </div>
+      <div class="arrow">→</div>
+      <div class="node node--process" data-tooltip="Context window optimization">
+        <span class="node-icon">🎯</span>
+        <span class="node-text">Context Assembly</span>
+        <span class="node-tag">COMPOSE</span>
+      </div>
+      <div class="arrow">→</div>
+      <div class="node node--storage" data-tooltip="Training prompts + inference prompts">
+        <span class="node-icon">📦</span>
+        <span class="node-text">Prepared Inputs</span>
+        <span class="node-tag">OUTPUT</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="phase-connector">↓</div>
+
+  <!-- Phase 5: Qdrant Retrieval Clients -->
+  <div class="phase-row">
+    <div class="phase-label">
+      <div class="phase-number">PHASE 05</div>
+      <div class="phase-name">Qdrant Retrieval</div>
+    </div>
+    <div class="phase-content">
+      <div class="node node--infra" data-tooltip="Fine-tuning prompt retrieval">
+        <span class="node-icon">🎓</span>
+        <span class="node-text">Training Client</span>
+        <span class="node-tag">FINE-TUNE</span>
+      </div>
+      <div class="node node--infra" data-tooltip="RAG — retrieval-augmented generation">
+        <span class="node-icon">⚡</span>
+        <span class="node-text">Inference Client</span>
+        <span class="node-tag">RAG</span>
+      </div>
+      <div class="arrow">→</div>
+      <div class="node node--storage" data-tooltip="Contextual vector search">
+        <span class="node-icon">🔮</span>
+        <span class="node-text">Qdrant</span>
+        <span class="node-tag">VECTOR DB</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="phase-connector">↓</div>
+
+  <!-- Phase 6: Fine-tuning -->
+  <div class="phase-row">
+    <div class="phase-label">
+      <div class="phase-number">PHASE 06</div>
+      <div class="phase-name">LLM Fine-tuning</div>
+    </div>
+    <div class="phase-content">
+      <div class="node node--model" data-tooltip="Pre-trained foundation model">
+        <span class="node-icon">🧠</span>
+        <span class="node-text">Base LLM</span>
+        <span class="node-tag">MODEL</span>
+      </div>
+      <div class="arrow">→</div>
+      <div class="node node--process" data-tooltip="SFT / LoRA / QLoRA training">
+        <span class="node-icon">🔧</span>
+        <span class="node-text">Fine-tune Loop</span>
+        <span class="node-tag">TRAIN</span>
+      </div>
+      <div class="arrow">→</div>
+      <div class="node node--monitor" data-tooltip="Experiment tracking & comparison">
+        <span class="node-icon">☄️</span>
+        <span class="node-text">Comet</span>
+        <span class="node-tag">TRACK</span>
+      </div>
+      <div class="arrow">→</div>
+      <div class="node node--model" data-tooltip="Output of fine-tuning step">
+        <span class="node-icon">🎯</span>
+        <span class="node-text">LLM Candidate</span>
+        <span class="node-tag">CANDIDATE</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="phase-connector">↓</div>
+
+  <!-- Phase 7: Evaluation & Registry -->
+  <div class="phase-row">
+    <div class="phase-label">
+      <div class="phase-number">PHASE 07</div>
+      <div class="phase-name">Eval & Registry</div>
+    </div>
+    <div class="phase-content">
+      <div class="node node--model" data-tooltip="Fine-tuned candidate model">
+        <span class="node-icon">🎯</span>
+        <span class="node-text">LLM Candidate</span>
+        <span class="node-tag">CANDIDATE</span>
+      </div>
+      <div class="arrow">→</div>
+      <div class="node node--process" data-tooltip="Offline metrics + human eval + A/B tests">
+        <span class="node-icon">📊</span>
+        <span class="node-text">Evaluation Suite</span>
+        <span class="node-tag">EVAL</span>
+      </div>
+      <div class="arrow">→</div>
+      <div class="node node--monitor" data-tooltip="Model registry — version, dataset, metrics">
+        <span class="node-icon">☄️</span>
+        <span class="node-text">Comet Registry</span>
+        <span class="node-tag">REGISTRY</span>
+      </div>
+      <div class="arrow">→</div>
+      <div class="node node--model" data-tooltip="Promoted model for production">
+        <span class="node-icon">✅</span>
+        <span class="node-text">Accepted LLM</span>
+        <span class="node-tag">ACCEPTED</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="phase-connector">↓</div>
+
+  <!-- Phase 8: Model Optimization -->
+  <div class="phase-row">
+    <div class="phase-label">
+      <div class="phase-number">PHASE 08</div>
+      <div class="phase-name">Model Optimization</div>
+    </div>
+    <div class="phase-content">
+      <div class="node node--model" data-tooltip="Accepted production model">
+        <span class="node-icon">✅</span>
+        <span class="node-text">Accepted LLM</span>
+        <span class="node-tag">ACCEPTED</span>
+      </div>
+      <div class="arrow">→</div>
+      <div class="node node--process" data-tooltip="INT8 / 4-bit quantization + pruning">
+        <span class="node-icon">🗜️</span>
+        <span class="node-text">Quantization</span>
+        <span class="node-tag">OPTIMIZE</span>
+      </div>
+      <div class="arrow">→</div>
+      <div class="node node--process" data-tooltip="Regression tests + perf benchmarks">
+        <span class="node-icon">🧪</span>
+        <span class="node-text">Validation</span>
+        <span class="node-tag">TEST</span>
+      </div>
+      <div class="arrow">→</div>
+      <div class="node node--model" data-tooltip="Optimized deployed instance">
+        <span class="node-icon">🪞</span>
+        <span class="node-text">Twin LLM</span>
+        <span class="node-tag">OPTIMIZED</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="phase-connector">↓</div>
+
+  <!-- Phase 9: Inference Serving -->
+  <div class="phase-row">
+    <div class="phase-label">
+      <div class="phase-number">PHASE 09</div>
+      <div class="phase-name">Inference Serving</div>
+    </div>
+    <div class="phase-content">
+      <div class="node node--source" data-tooltip="End user / application">
+        <span class="node-icon">👤</span>
+        <span class="node-text">Client</span>
+      </div>
+      <div class="arrow">→</div>
+      <div class="node node--infra" data-tooltip="Auth · Rate limit · Cache · Safety">
+        <span class="node-icon">🌐</span>
+        <span class="node-text">REST API (Qwak)</span>
+        <span class="node-tag">SERVE</span>
+      </div>
+      <div class="arrow">→</div>
+      <div class="node node--process" data-tooltip="Query → optimized prompt">
+        <span class="node-icon">📐</span>
+        <span class="node-text">Query → Prompt</span>
+        <span class="node-tag">TRANSFORM</span>
+      </div>
+      <div class="arrow">→</div>
+      <div class="node node--storage" data-tooltip="RAG context retrieval">
+        <span class="node-icon">🔮</span>
+        <span class="node-text">Qdrant</span>
+        <span class="node-tag">RAG</span>
+      </div>
+      <div class="arrow">→</div>
+      <div class="node node--model" data-tooltip="Quantized production model">
+        <span class="node-icon">🪞</span>
+        <span class="node-text">Twin LLM</span>
+        <span class="node-tag">INFER</span>
+      </div>
+      <div class="arrow">→</div>
+      <div class="node node--source" data-tooltip="Generated posts, articles, code">
+        <span class="node-icon">✨</span>
+        <span class="node-text">Response</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="phase-connector">↓</div>
+
+  <!-- Phase 10: Monitoring & Feedback -->
+  <div class="phase-row">
+    <div class="phase-label">
+      <div class="phase-number">PHASE 10</div>
+      <div class="phase-name">Monitoring & Feedback</div>
+    </div>
+    <div class="phase-content">
+      <div class="node node--monitor" data-tooltip="Prompt & response tracking">
+        <span class="node-icon">☄️</span>
+        <span class="node-text">Comet Monitoring</span>
+        <span class="node-tag">OBSERVE</span>
+      </div>
+      <div class="node node--monitor" data-tooltip="Latency · Cost · Safety · Hallucination">
+        <span class="node-icon">📈</span>
+        <span class="node-text">Metrics</span>
+        <span class="node-tag">METRICS</span>
+      </div>
+      <div class="node node--monitor" data-tooltip="Human ratings + automated checks">
+        <span class="node-icon">💬</span>
+        <span class="node-text">Feedback Loop</span>
+        <span class="node-tag">FEEDBACK</span>
+      </div>
+      <div class="feedback-loop">
+        ↻ Feeds back to Phase 06 — continuous improvement
+      </div>
+    </div>
+  </div>
+
+</div>
+
+</body>
+</html>

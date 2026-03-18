@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>LLM Twin - Chat & Task Manager</title>
+    <script src="https://cdn.jsdelivr.net/npm/vue@3/dist/vue.global.js"></script>
+    <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+    <div id="app">
+        <div class="container">
+            <!-- Header -->
+            <header class="header">
+                <div class="header-content">
+                    <h1>🤖 LLM Twin Chat</h1>
+                    <div class="header-stats">
+                        <span v-if="currentConversation" class="conversation-title">{{ currentConversation.title }}</span>
+                        <span class="connection-status" :class="wsConnected ? 'connected' : 'disconnected'">
+                            {{ wsConnected ? '🟢 Connected' : '🔴 Disconnected' }}
+                        </span>
+                    </div>
+                </div>
+            </header>
+
+            <!-- Main Layout -->
+            <div class="main-layout">
+                <!-- Sidebar -->
+                <aside class="sidebar">
+                    <div class="sidebar-header">
+                        <h2>Conversations</h2>
+                        <button @click="showNewConversationModal = true" class="btn-primary btn-small">
+                            + New
+                        </button>
+                    </div>
+
+                    <div class="conversations-list">
+                        <div
+                            v-for="conv in conversations"
+                            :key="conv.id"
+                            class="conversation-item"
+                            :class="{ active: currentConversation?.id === conv.id }"
+                            @click="selectConversation(conv)"
+                        >
+                            <div class="conversation-title">{{ conv.title }}</div>
+                            <div class="conversation-date">{{ formatDate(conv.created_at) }}</div>
+                        </div>
+                        <div v-if="conversations.length === 0" class="empty-state">
+                            No conversations yet
+                        </div>
+                    </div>
+
+                    <div class="sidebar-section">
+                        <h3>Active Tasks</h3>
+                        <div class="tasks-list">
+                            <div
+                                v-for="task in activeTasks"
+                                :key="task.id"
+                                class="task-item"
+                                :class="task.status"
+                            >
+                                <div class="task-type">{{ formatTaskType(task.type) }}</div>
+                                <div class="task-progress">
+                                    <div class="progress-bar">
+                                        <div class="progress-fill" :style="{ width: task.progress + '%' }"></div>
+                                    </div>
+                                    <span class="progress-text">{{ Math.round(task.progress) }}%</span>
+                                </div>
+                            </div>
+                            <div v-if="activeTasks.length === 0" class="empty-state">
+                                No active tasks
+                            </div>
+                        </div>
+                    </div>
+                </aside>
+
+                <!-- Chat Area -->
+                <main class="chat-area">
+                    <div class="messages-container" ref="messagesContainer">
+                        <div v-if="!currentConversation" class="empty-state-large">
+                            <div class="empty-icon">💬</div>
+                            <h2>Select a conversation to start</h2>
+                            <p>Or create a new one using the button in the sidebar</p>
+                        </div>
+
+                        <template v-else>
+                            <div
+                                v-for="msg in currentMessages"
+                                :key="msg.id"
+                                class="message"
+                                :class="msg.role"
+                            >
+                                <div class="message-avatar">{{ msg.role === 'user' ? '👤' : '🤖' }}</div>
+                                <div class="message-content">
+                                    <div class="message-header">
+                                        <span class="message-role">{{ msg.role === 'user' ? 'You' : 'Assistant' }}</span>
+                                        <span class="message-time">{{ formatTime(msg.created_at) }}</span>
+                                    </div>
+                                    <div class="message-text">{{ msg.content }}</div>
+                                </div>
+                            </div>
+
+                            <!-- Loading indicator -->
+                            <div v-if="isLoading" class="message assistant loading">
+                                <div class="message-avatar">🤖</div>
+                                <div class="message-content">
+                                    <div class="typing-indicator">
+                                        <span></span><span></span><span></span>
+                                    </div>
+                                </div>
+                            </div>
+                        </template>
+                    </div>
+
+                    <!-- Input Area -->
+                    <div v-if="currentConversation" class="input-area">
+                        <div class="input-wrapper">
+                            <textarea
+                                v-model="userMessage"
+                                @keydown.enter.ctrl="sendMessage"
+                                placeholder="Type your request... (Ctrl+Enter to send)"
+                                class="message-input"
+                                rows="3"
+                            ></textarea>
+                            <button
+                                @click="sendMessage"
+                                :disabled="!userMessage.trim() || isLoading"
+                                class="btn-primary btn-send"
+                            >
+                                Send
+                            </button>
+                        </div>
+                        <div class="input-hints">
+                            <span>💡 Examples:</span>
+                            <span class="hint">Collect data from Medium</span>
+                            <span class="hint">Fine-tune my model</span>
+                            <span class="hint">What's the status?</span>
+                        </div>
+                    </div>
+                </main>
+
+                <!-- Task Monitor Panel -->
+                <aside class="task-panel" v-if="selectedTask">
+                    <div class="panel-header">
+                        <h3>Task Details</h3>
+                        <button @click="selectedTask = null" class="btn-close">✕</button>
+                    </div>
+
+                    <div class="task-details">
+                        <div class="detail-item">
+                            <label>Type</label>
+                            <div class="value">{{ formatTaskType(selectedTask.type) }}</div>
+                        </div>
+                        <div class="detail-item">
+                            <label>Status</label>
+                            <div class="value" :class="selectedTask.status">{{ selectedTask.status }}</div>
+                        </div>
+                        <div class="detail-item">
+                            <label>Progress</label>
+                            <div class="progress-bar large">
+                                <div class="progress-fill" :style="{ width: selectedTask.progress + '%' }"></div>
+                            </div>
+                            <div class="progress-text">{{ Math.round(selectedTask.progress) }}%</div>
+                        </div>
+                        <div class="detail-item">
+                            <label>Created</label>
+                            <div class="value">{{ formatDateTime(selectedTask.created_at) }}</div>
+                        </div>
+                        <div v-if="selectedTask.error" class="detail-item error">
+                            <label>Error</label>
+                            <div class="value error">{{ selectedTask.error }}</div>
+                        </div>
+                    </div>
+
+                    <div class="logs-section">
+                        <h4>Logs</h4>
+                        <div class="logs-container" ref="logsContainer">
+                            <div v-for="(log, idx) in selectedTaskLogs" :key="idx" class="log-line">
+                                {{ log }}
+                            </div>
+                            <div v-if="selectedTaskLogs.length === 0" class="empty-state">
+                                No logs yet
+                            </div>
+                        </div>
+                    </div>
+                </aside>
+            </div>
+        </div>
+
+        <!-- Modal: New Conversation -->
+        <div v-if="showNewConversationModal" class="modal-overlay" @click="showNewConversationModal = false">
+            <div class="modal" @click.stop>
+                <div class="modal-header">
+                    <h2>New Conversation</h2>
+                    <button @click="showNewConversationModal = false" class="btn-close">✕</button>
+                </div>
+                <div class="modal-body">
+                    <div class="form-group">
+                        <label>Conversation Title</label>
+                        <input
+                            v-model="newConvTitle"
+                            type="text"
+                            placeholder="e.g., LLM Fine-tuning Project"
+                            class="form-input"
+                        >
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button @click="showNewConversationModal = false" class="btn-secondary">Cancel</button>
+                    <button @click="createConversation" class="btn-primary">Create</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script src="chat.js"></script>
+    <script src="task-monitor.js"></script>
+</body>
+</html>
